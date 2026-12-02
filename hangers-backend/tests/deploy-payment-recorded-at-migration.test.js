@@ -22,6 +22,18 @@ test('only the exact reviewed SQL bytes can be released', () => {
   assert.throws(() => verifyReviewedSql(Buffer.from(`${migrationBytes}\n-- unreviewed`)));
 });
 
+test('production-applied migration history remains represented with exact SQL checksums', () => {
+  const reconciledMigrations = [
+    ['20261005120000_razorpay_duplicate_capture_refunds', '26bf1af423c1f43888dc0e8d502b200dfc6edd420e8c1a02fa7ce45ea952cbcc'],
+    ['20261006090000_customer_share_invoice_scope', 'f9173efd8ce81dc58cea830dba2ca3fcb942c475a56c652e0c5ad3125b11a9fd'],
+  ];
+
+  for (const [name, expectedChecksum] of reconciledMigrations) {
+    const sql = fs.readFileSync(path.join(root, 'hangers-backend/prisma/migrations', name, 'migration.sql'));
+    assert.equal(crypto.createHash('sha256').update(sql).digest('hex'), expectedChecksum, name);
+  }
+});
+
 test('release policy allows only this migration on the exact main production target', () => {
   assert.deepEqual(
     assertReleaseScope(revision, revision, 'postgresql://localhost/hangers_prod', baseHistory, migrationNames),
