@@ -173,6 +173,7 @@ export default function CustomerProfilePage() {
       setPaymentEvents(asArray(c.data, ['paymentEvents', 'payments', 'items']))
       setCustomer(cust)
       setEditForm({
+        phone:          cust?.phone || '',
         name:           cust?.name || '',
         dob:            cust?.dob ? cust.dob.split('T')[0] : '',
         mapLocation:    cust?.mapLocation || '',
@@ -287,11 +288,12 @@ export default function CustomerProfilePage() {
   const saveEdit = async () => {
     setSaving(true)
     try {
+      const phoneChanged = editForm.phone !== customer.phone
       await customersAPI.update(id as string, editForm)
-      toast.success('Customer updated')
+      toast.success(phoneChanged ? 'Mobile number updated; customer app sessions were signed out' : 'Customer updated')
       setEditing(false)
       loadAll()
-    } catch { toast.error('Failed to save') }
+    } catch (e: any) { toast.error(e?.response?.data?.message || e?.message || 'Failed to save') }
     setSaving(false)
   }
 
@@ -674,14 +676,21 @@ export default function CustomerProfilePage() {
               <div style={{ display: 'flex', flexDirection: 'column' as const, gap: 14 }}>
                 {[
                   { label: 'Name', key: 'name', type: 'text' },
+                  { label: 'Mobile Number', key: 'phone', type: 'tel', placeholder: '10-digit Indian mobile number' },
                   { label: 'Date of Birth', key: 'dob', type: 'date' },
                   { label: 'Google Maps Location', key: 'mapLocation', type: 'text', placeholder: 'Paste Google Maps link or coordinates' },
                 ].map((f: any) => (
                   <div key={f.key}>
                     <label style={{ fontSize: 12, color: '#6b7fa3', display: 'block', marginBottom: 4 }}>{f.label}</label>
-                    <input type={f.type} value={editForm[f.key] || ''} onChange={e => setEditForm({ ...editForm, [f.key]: e.target.value })}
-                      placeholder={f.placeholder}
-                      style={{ width: '100%', border: '1px solid #e2e8f0', borderRadius: 8, padding: '8px 12px', fontSize: 13, boxSizing: 'border-box' as const }} />
+                    <div style={{ display: 'flex', alignItems: 'center', border: '1px solid #e2e8f0', borderRadius: 8, overflow: 'hidden' }}>
+                      {f.key === 'phone' && <span style={{ padding: '8px 0 8px 12px', fontSize: 13, color: '#6b7fa3', background: '#f8fafc' }}>+91</span>}
+                      <input type={f.type} inputMode={f.key === 'phone' ? 'numeric' : undefined} maxLength={f.key === 'phone' ? 10 : undefined}
+                        value={editForm[f.key] || ''}
+                        onChange={e => setEditForm({ ...editForm, [f.key]: f.key === 'phone' ? e.target.value.replace(/\D/g, '').slice(0, 10) : e.target.value })}
+                        placeholder={f.placeholder}
+                        style={{ width: '100%', border: 0, outline: 'none', padding: '8px 12px', fontSize: 13, boxSizing: 'border-box' as const }} />
+                    </div>
+                    {f.key === 'phone' && <div style={{ marginTop: 4, fontSize: 11, color: '#8a9ab2' }}>Changing this number signs the customer out of active app sessions.</div>}
                   </div>
                 ))}
                 <div>
