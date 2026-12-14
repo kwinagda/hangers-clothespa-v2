@@ -403,6 +403,8 @@ const createCustomer = async (req, res) => {
 // ── PATCH /api/v1/customers/:id ───────────────────────────────────────────────
 const updateCustomer = async (req, res) => {
   const { name, dob, mapLocation, tag, notes, notifWhatsApp, preferredLanguage } = req.body;
+  const phoneProvided = Object.prototype.hasOwnProperty.call(req.body, 'phone');
+  const normalizedPhone = phoneProvided ? normalizeCustomerPhone(req.body.phone) : undefined;
   const language = preferredLanguage !== undefined ? normalizeLanguage(preferredLanguage) : undefined;
   const dobProvided = dob !== undefined;
   const dobValue = dobProvided && dob !== null ? String(dob).trim() : dob;
@@ -410,6 +412,9 @@ const updateCustomer = async (req, res) => {
   const normalizedTag = tag !== undefined ? normalizeCustomerTag(tag) : undefined;
   if (preferredLanguage !== undefined && !language) {
     return badRequest(res, 'preferredLanguage must be ENGLISH, HINDI, or MARATHI');
+  }
+  if (phoneProvided && !isValidPhone(normalizedPhone)) {
+    return badRequest(res, 'Please enter a valid 10-digit Indian mobile number');
   }
   if (name !== undefined && name !== null && String(name).trim().length && !normalizedName) {
     return badRequest(res, 'Name must include letters');
@@ -428,26 +433,56 @@ const updateCustomer = async (req, res) => {
   }
 
   try {
-    const existing = await prisma.customer.findUnique({
-      where: { id: req.params.id },
-      select: { id: true },
-    });
-    if (!existing) return notFound(res, 'Customer not found');
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.customer.findUnique({
+        where: { id: req.params.id },
+        select: { id: true, phone: true },
+      });
+      if (!existing) return { notFound: true };
 
-    const customer = await prisma.customer.update({
-      where: { id: req.params.id },
-      data:  {
-        ...(name !== undefined && { name: normalizedName }),
-        ...(dobProvided && { dob: dobValue ? new Date(dobValue) : null }),
-        ...(mapLocation !== undefined && { mapLocation: normalizeNullableText(mapLocation) }),
-        ...(tag !== undefined && { tag: tag ? normalizedTag : null }),
-        ...(notes !== undefined && { notes: normalizeNullableText(notes) }),
-        ...(notifWhatsApp !== undefined && { notifWhatsApp }),
-        ...(language !== undefined && { preferredLanguage: language }),
-      },
-    });
+      const phoneChanged = phoneProvided && normalizedPhone !== existing.phone;
+      if (phoneChanged) {
+        const duplicate = await tx.customer.findUnique({
+          where: { phone: normalizedPhone },
+          select: { id: true },
+        });
+        if (duplicate && duplicate.id !== existing.id) return { phoneConflict: true };
+      }
+
+      const customer = await tx.customer.update({
+        where: { id: req.params.id },
+        data:  {
+          ...(phoneChanged && { phone: normalizedPhone, sessionVersion: { increment: 1 } }),
+          ...(name !== undefined && { name: normalizedName }),
+          ...(dobProvided && { dob: dobValue ? new Date(dobValue) : null }),
+          ...(mapLocation !== undefined && { mapLocation: normalizeNullableText(mapLocation) }),
+          ...(tag !== undefined && { tag: tag ? normalizedTag : null }),
+          ...(notes !== undefined && { notes: normalizeNullableText(notes) }),
+          ...(notifWhatsApp !== undefined && { notifWhatsApp }),
+          ...(language !== undefined && { preferredLanguage: language }),
+        },
+      });
+
+      if (phoneChanged) {
+        await writeAuditEvent(tx, {
+          actorType: 'staff', actorId: req.staff?.id, actorName: req.staff?.name,
+          action: 'CUSTOMER_PHONE_UPDATED', resource: 'customer', resourceId: existing.id,
+          description: 'Customer mobile number updated; active customer sessions invalidated',
+          metadata: { phoneChanged: true, customerSessionsInvalidated: true },
+          ...getRequestMeta(req),
+        });
+      }
+
+      return { customer };
+    }, { isolationLevel: 'Serializable' });
+
+    if (result.notFound) return notFound(res, 'Customer not found');
+    if (result.phoneConflict) return error(res, 'Another customer already uses this phone number', 409);
+    const { customer } = result;
     return success(res, { customer });
   } catch (err) {
+    if (err?.code === 'P2002') return error(res, 'Another customer already uses this phone number', 409);
+    if (err?.code === 'P2034') return error(res, 'Customer was updated concurrently. Please refresh and try again.', 409);
     console.error('updateCustomer error:', err);
     return error(res, 'Failed to update customer');
   }
