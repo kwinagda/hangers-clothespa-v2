@@ -286,11 +286,12 @@ const sendOrderStatusMessage = async (order, status, options = {}) => {
     }));
   }
   if (template.paused) {
-    // Intentionally paused via config (master-data.js), not a delivery failure: report
-    // success so callers (durable outbox retries, manual resend, audit logging) behave
-    // exactly as if the message had been sent, without actually calling the provider.
     console.log(`[Whatomate] ${status} template is paused; skipping delivery to ${maskPhone(phone)}`);
-    return true;
+    throw new WhatomateDeliveryError(`WhatsApp template ${template.templateName} is paused; no message was sent`, {
+      retryable: false,
+      code: 'TEMPLATE_PAUSED',
+      templateName: template.templateName,
+    });
   }
   const invoiceSlug = await invoiceSlugFor(order);
   if (!invoiceSlug) {
@@ -306,7 +307,7 @@ const sendOrderStatusMessage = async (order, status, options = {}) => {
     templateParams: buildTemplateParams(template.params, { order }),
     buttonParams: { [config.invoiceButtonIndex || '0']: invoiceSlug },
     accountName: config.accountName,
-    idempotencyKey: `order-status:${order.id}:${status}`,
+    idempotencyKey: options.idempotencyKey || `order-status:${order.id}:${status}`,
     throwOnFailure: options.throwOnFailure,
   });
 

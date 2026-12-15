@@ -113,7 +113,19 @@ async function performNotification(type, data, options = {}) {
       return true;
     }
     const { sendOrderStatusMessage } = require('../services/whatomate.service');
-    const sent = await sendOrderStatusMessage(data.order, data.status, options);
+    let sent;
+    try {
+      sent = await sendOrderStatusMessage(data.order, data.status, options);
+    } catch (error) {
+      if (error?.code !== 'TEMPLATE_PAUSED') throw error;
+      await logOrderNotificationStage({
+        order: data.order,
+        status: data.status,
+        outcome: 'SKIPPED',
+        error: error.message,
+      });
+      return false;
+    }
     if (!sent && options.throwOnFailure) throw new Error(`Order status notification was not sent for ${data?.order?.orderNumber || 'order'}`);
     if (sent) {
       await logOrderNotificationStage({ order: data.order, status: data.status, outcome: 'SENT' }).catch((err) => {

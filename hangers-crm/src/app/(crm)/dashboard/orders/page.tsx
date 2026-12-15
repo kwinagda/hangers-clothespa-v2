@@ -942,7 +942,7 @@ function OrdersPageContent() {
             </div>
             <div className="crm-whatsapp-body" style={{padding:22,display:'grid',gap:12,overflowY:'auto',minHeight:0}}>
               {[
-                { type: 'ORDER_DETAILS', title: 'Resend order details', detail: 'Sends the current order status/details with invoice link.' },
+                { type: 'ORDER_DETAILS', title: 'Resend order details', detail: 'Resends the order-created template used for this order source, with the invoice link.' },
                 { type: 'PAYMENT_REMINDER_ORDER', title: 'Payment reminder for this order', detail: 'Sends this order outstanding amount with payment details.' },
                 { type: 'PAYMENT_REMINDER_SUMMARY', title: 'Customer full O/S summary', detail: 'Sends customer-level pending order count and total outstanding.' },
               ].map((option: any) => (
