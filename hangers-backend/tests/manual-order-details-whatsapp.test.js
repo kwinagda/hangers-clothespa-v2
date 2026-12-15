@@ -7,6 +7,7 @@ const whatomate = require('../src/services/whatomate.service');
 let orderSources = [
   { value: 'COUNTER', label: 'Store / Counter', initialStatus: 'PICKED_UP' },
   { value: 'CUSTOMER_APP', label: 'Customer App', initialStatus: 'PENDING' },
+  { value: 'FABKLEAN_IMPORT', label: 'Fabklean Import', initialStatus: 'PICKED_UP', aliases: ['FABKLEAN'] },
 ];
 let sendOrderStatusHandler = async () => true;
 masterData.getOrderSources = async () => orderSources;
@@ -72,6 +73,11 @@ test('manual order details resends the source creation template and never logs a
   assert.equal(stages[0].stage, 'WHATSAPP_SENT');
   assert.equal(stages[0].metadata.status, 'PICKED_UP');
 
+  order.source = 'FABKLEAN';
+  const aliasResponse = await invoke();
+  assert.equal(aliasResponse.statusCode, 200);
+  assert.equal(sends[1].status, 'PICKED_UP', 'legacy imported aliases resolve to their configured creation template');
+
   sendOrderStatusHandler = async () => {
     throw Object.assign(new Error('WhatsApp template is paused; no message was sent'), {
       code: 'TEMPLATE_PAUSED',
@@ -81,7 +87,7 @@ test('manual order details resends the source creation template and never logs a
   };
   const skippedResponse = await invoke();
   assert.equal(skippedResponse.statusCode, 409);
-  assert.equal(stages[1].stage, 'WHATSAPP_SKIPPED');
-  assert.equal(stages[1].metadata.outcome, 'SKIPPED');
-  assert.equal(stages.filter((stage) => stage.stage === 'WHATSAPP_SENT').length, 1);
+  assert.equal(stages[2].stage, 'WHATSAPP_SKIPPED');
+  assert.equal(stages[2].metadata.outcome, 'SKIPPED');
+  assert.equal(stages.filter((stage) => stage.stage === 'WHATSAPP_SENT').length, 2);
 });

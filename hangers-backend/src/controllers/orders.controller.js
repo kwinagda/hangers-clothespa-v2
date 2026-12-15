@@ -589,7 +589,7 @@ const getManualWhatsAppCooldownSeconds = async (orderId, type) => {
 
 const getCustomerOutstandingSummary = getCustomerReceivablesSummary;
 const getOrderCreationNotificationSource = async (source) =>
-  (await getOrderSources()).find((item) => item.value === source) || null;
+  normalizeOrderSource(source, await getOrderSources());
 
 const sendManualOrderNotification = async (req, res) => {
   const parsed = manualOrderNotificationSchema.safeParse(req.body);
