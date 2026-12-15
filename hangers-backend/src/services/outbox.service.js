@@ -295,9 +295,23 @@ const handleOutboxEvent = async (event) => {
       if (order.customer?.notifWhatsApp === false) {
         await logOrderWhatsAppStage({ order, eventType: event.eventType, payload, outcome: 'SKIPPED', error: 'customer WhatsApp disabled', outboxEventId: event.id });
       } else {
-        const sent = await sendOrderStatusMessage(order, payload.status || order.status, { throwOnFailure: true });
-        if (!sent) throw new Error('Order status provider did not accept the message');
-        await logOrderWhatsAppStage({ order, eventType: event.eventType, payload, outcome: 'SENT', outboxEventId: event.id });
+        try {
+          const sent = await sendOrderStatusMessage(order, payload.status || order.status, { throwOnFailure: true });
+          if (!sent) throw new Error('Order status provider did not accept the message');
+          await logOrderWhatsAppStage({ order, eventType: event.eventType, payload, outcome: 'SENT', outboxEventId: event.id });
+        } catch (sendError) {
+          if (sendError?.code !== 'TEMPLATE_PAUSED') throw sendError;
+          await logOrderWhatsAppStage({
+            order,
+            eventType: event.eventType,
+            payload,
+            outcome: 'SKIPPED',
+            error: sendError.message,
+            errorCode: sendError.code,
+            templateName: sendError.templateName,
+            outboxEventId: event.id,
+          });
+        }
       }
       if (payload.push && order.customer?.notifPush && order.customer?.pushToken) {
         await enqueueNotification(NOTIFY_JOB.PUSH, {

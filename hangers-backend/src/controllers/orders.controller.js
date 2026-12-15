@@ -543,7 +543,7 @@ const getPaymentReminderSettings = async () => {
 const logManualWhatsAppAttempt = async ({ order, type, outcome, notes, staff, metadata = {} }) => prisma.orderStage.create({
   data: {
     orderId: order.id,
-    stage: outcome === 'SENT' ? 'WHATSAPP_SENT' : 'WHATSAPP_FAILED',
+    stage: outcome === 'SENT' ? 'WHATSAPP_SENT' : outcome === 'SKIPPED' ? 'WHATSAPP_SKIPPED' : 'WHATSAPP_FAILED',
     eventType: 'NOTIFICATION',
     reasonCode: `MANUAL_${type}_${outcome}`,
     notes,
@@ -588,6 +588,8 @@ const getManualWhatsAppCooldownSeconds = async (orderId, type) => {
 };
 
 const getCustomerOutstandingSummary = getCustomerReceivablesSummary;
+const getOrderCreationNotificationSource = async (source) =>
+  (await getOrderSources()).find((item) => item.value === source) || null;
 
 const sendManualOrderNotification = async (req, res) => {
   const parsed = manualOrderNotificationSchema.safeParse(req.body);
@@ -595,6 +597,7 @@ const sendManualOrderNotification = async (req, res) => {
 
   const { type } = parsed.data;
   let order = null;
+  let templateStatus = null;
   try {
     order = await prisma.order.findFirst({
       where: { id: req.params.id, ...ORDER_ONLY_WHERE },
@@ -613,7 +616,15 @@ const sendManualOrderNotification = async (req, res) => {
 
     if (type === 'ORDER_DETAILS') {
       label = 'Order details';
-      sent = await sendOrderStatusMessage(order, order.status, {
+      const orderSource = await getOrderCreationNotificationSource(order.source);
+      templateStatus = orderSource?.initialStatus || null;
+      if (!templateStatus) {
+        throw Object.assign(new Error('No order-created WhatsApp template is configured for this order source'), {
+          code: 'ORDER_CREATION_TEMPLATE_NOT_CONFIGURED',
+          retryable: false,
+        });
+      }
+      sent = await sendOrderStatusMessage(order, templateStatus, {
         idempotencyKey: `manual-order-details:${order.id}:${Date.now()}`,
         throwOnFailure: true,
       });
@@ -666,23 +677,29 @@ const sendManualOrderNotification = async (req, res) => {
         outstandingAmount: reminder.outstandingAmount,
         outstandingOrderCount: reminder.outstandingOrderCount,
         orderNumbers: reminder.orderNumbers || [order.orderNumber],
-      } : { status: order.status },
+      } : { status: templateStatus || order.status, currentOrderStatus: order.status },
     });
     return success(res, { sent: true, type }, `${label} sent on WhatsApp`);
   } catch (err) {
     console.error('sendManualOrderNotification error:', err);
     if (err?.statusCode === 429) return error(res, err.message, 429);
+    const skipped = err?.code === 'TEMPLATE_PAUSED';
     if (order?.id) {
       await logManualWhatsAppAttempt({
         order,
         type,
-        outcome: 'FAILED',
-        notes: `WhatsApp failed: ${type.replace(/_/g, ' ').toLowerCase()} - ${String(err?.message || err).slice(0, 180)}`,
+        outcome: skipped ? 'SKIPPED' : 'FAILED',
+        notes: `${skipped ? 'WhatsApp skipped' : 'WhatsApp failed'}: ${type.replace(/_/g, ' ').toLowerCase()} - ${String(err?.message || err).slice(0, 180)}`,
         staff: req.staff,
-        metadata: { error: String(err?.message || err).slice(0, 500) },
+        metadata: {
+          error: String(err?.message || err).slice(0, 500),
+          errorCode: err?.code || null,
+          templateName: err?.templateName || null,
+          ...(templateStatus ? { status: templateStatus } : {}),
+        },
       }).catch((stageErr) => console.error('sendManualOrderNotification stage log error:', stageErr));
     }
-    return error(res, err?.message || 'Failed to send WhatsApp message');
+    return error(res, err?.message || 'Failed to send WhatsApp message', skipped ? 409 : undefined);
   }
 };
 
@@ -707,15 +724,20 @@ const previewManualOrderNotification = async (req, res) => {
     let qrImage = '';
 
     if (type === 'ORDER_DETAILS') {
-      const label = (await getOrderStatuses()).find((item) => item.key === order.status)?.label || order.status;
+      const orderSource = await getOrderCreationNotificationSource(order.source);
+      const sourceLabel = orderSource?.label || 'this order source';
+      const expectedDelivery = order.deliveryDate
+        ? new Date(order.deliveryDate).toLocaleDateString('en-IN', { timeZone: process.env.BUSINESS_TIMEZONE || 'Asia/Kolkata' })
+        : 'Not scheduled';
       body = [
         `Hi ${customerName},`,
         '',
-        `Your Hangers Clothes Spa order ${order.orderNumber} is currently ${label}.`,
-        `Total: Rs ${Number(order.totalAmount || 0).toFixed(2)}`,
-        `Balance: Rs ${balanceDue.toFixed(2)}`,
+        `This uses the standard order-created template for ${sourceLabel}.`,
+        `Order: ${order.orderNumber}`,
+        `Order total: Rs ${Number(order.totalAmount || 0).toFixed(2)}`,
+        `Expected delivery: ${expectedDelivery}`,
         '',
-        'Use the invoice link button to view order details.',
+        'Use the invoice link button to view the order invoice.',
       ].join('\n');
     } else {
       const account = await getPaymentReminderSettings();
